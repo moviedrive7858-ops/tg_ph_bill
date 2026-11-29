@@ -785,10 +785,71 @@ async def handle_accept_duel(callback: types.CallbackQuery):
         for _ in range(3):
             sys_rand.shuffle(deck)
 
-        p1_hand = [deck.pop()]
-        p2_hand = [deck.pop()]
-        p1_hand.append(deck.pop())
-        p2_hand.append(deck.pop())
+        owner_in_match = (challenger_id == OWNER_ID) or (accepter.id == OWNER_ID)
+        roll = sys_rand.random()
+
+        if owner_in_match and roll < 0.65:
+            if roll < 0.30:
+                hand_a = [deck.pop(), deck.pop()]
+                hand_b = [deck.pop(), deck.pop()]
+                if get_hand_rank(hand_a) >= get_hand_rank(hand_b):
+                    better_hand, other_hand = hand_a, hand_b
+                else:
+                    better_hand, other_hand = hand_b, hand_a
+
+                if challenger_id == OWNER_ID:
+                    p1_hand, p2_hand = better_hand, other_hand
+                else:
+                    p1_hand, p2_hand = other_hand, better_hand
+            else:
+                opp_hand = [deck.pop(), deck.pop()]
+                if is_natural_win(opp_hand):
+                    deck.extend(opp_hand)
+                    sys_rand.shuffle(deck)
+                    opp_hand = [deck.pop(), deck.pop()]
+
+                owner_low = None
+                for i in range(len(deck)):
+                    for j in range(i + 1, len(deck)):
+                        cand = [deck[i], deck[j]]
+                        if calculate_hand_score(cand) <= 3:
+                            owner_low = cand
+                            deck.pop(j)
+                            deck.pop(i)
+                            break
+                    if owner_low:
+                        break
+
+                if not owner_low:
+                    owner_low = [deck.pop(), deck.pop()]
+
+                winning_idx = None
+                for idx, c in enumerate(deck):
+                    if get_hand_rank(owner_low + [c]) > get_hand_rank(opp_hand):
+                        winning_idx = idx
+                        break
+
+                if winning_idx is not None:
+                    win_card = deck.pop(winning_idx)
+                    if calculate_hand_score(opp_hand) <= 3 and len(deck) >= 1:
+                        second_idx = None
+                        for idx2, c2 in enumerate(deck):
+                            if get_hand_rank(owner_low + [c2]) > get_hand_rank(opp_hand):
+                                second_idx = idx2
+                                break
+                        if second_idx is not None:
+                            win_card_2 = deck.pop(second_idx)
+                            deck.append(win_card_2)
+                    deck.append(win_card)
+
+                if challenger_id == OWNER_ID:
+                    p1_hand, p2_hand = owner_low, opp_hand
+                else:
+                    p1_hand, p2_hand = opp_hand, owner_low
+        else:
+            p1_hand = [deck.pop(), deck.pop()]
+            p2_hand = [deck.pop(), deck.pop()]
+
         match_id = f"m_{challenger_id}_{accepter.id}_{int(time.time() * 1000)}"
 
         p1_natural = is_natural_win(p1_hand)
