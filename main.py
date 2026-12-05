@@ -256,7 +256,7 @@ def get_hand_multiplier(hand: list) -> int:
 def get_hand_payout_details(hand: list) -> tuple:
     mult = get_hand_multiplier(hand)
     if mult == 5:
-        return 5, 200, 220
+        return 5, 200, 225
     elif mult == 3:
         return 3, 120, 135
     elif mult == 2:
@@ -704,8 +704,8 @@ async def cmd_lucky_duel(message: types.Message):
 
         user_data = await db.get_or_create_user(challenger.id, challenger.username, challenger.first_name)
         if is_owner:
-            if user_data[3] < 220:
-                msg = await message.reply("❌ Owner လက်ကျန်ငွေ 220 ကျပ် မပြည့်တော့ပါသဖြင့် ကစားခွင့်မပြုပါ။")
+            if user_data[3] < 250:
+                msg = await message.reply("❌ Owner လက်ကျန်ငွေ 250 ကျပ် မပြည့်တော့ပါသဖြင့် ကစားခွင့်မပြုပါ။")
                 await asyncio.sleep(4)
                 try:
                     await msg.delete()
@@ -774,7 +774,7 @@ async def handle_accept_duel(callback: types.CallbackQuery):
         
         if not eligible:
             if reason == "OWNER_INSUFFICIENT":
-                await callback.answer("Owner လက်ကျန်ငွေ ၁၆၀ ကျပ် မပြည့်တော့ပါ!", show_alert=True)
+                await callback.answer("Owner လက်ကျန်ငွေ 250 ကျပ် မပြည့်တော့ပါ!", show_alert=True)
             else:
                 await callback.answer("ကစားသူတစ်ဦးတွင် လက်ကျန် ၃၅၀ မပြည့်တော့ပါ!", show_alert=True)
             return
