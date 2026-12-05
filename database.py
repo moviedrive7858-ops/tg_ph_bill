@@ -272,14 +272,14 @@ async def check_duel_eligibility(player1_id: int, player2_id: int, owner_id: int
         p2_coins = r2[0] if r2 else 0
 
         if player1_id == owner_id:
-            if p1_coins < 160:
+            if p1_coins < 220:
                 return False, "OWNER_INSUFFICIENT"
         else:
             if p1_coins < 350:
                 return False, "P1_INSUFFICIENT"
 
         if player2_id == owner_id:
-            if p2_coins < 160:
+            if p2_coins < 220:
                 return False, "OWNER_INSUFFICIENT"
         else:
             if p2_coins < 350:
