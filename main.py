@@ -704,8 +704,8 @@ async def cmd_lucky_duel(message: types.Message):
 
         user_data = await db.get_or_create_user(challenger.id, challenger.username, challenger.first_name)
         if is_owner:
-            if user_data[3] < 160:
-                msg = await message.reply("❌ Owner လက်ကျန်ငွေ ၁၆၀ ကျပ် မပြည့်တော့ပါသဖြင့် ကစားခွင့်မပြုပါ။")
+            if user_data[3] < 220:
+                msg = await message.reply("❌ Owner လက်ကျန်ငွေ 220 ကျပ် မပြည့်တော့ပါသဖြင့် ကစားခွင့်မပြုပါ။")
                 await asyncio.sleep(4)
                 try:
                     await msg.delete()
