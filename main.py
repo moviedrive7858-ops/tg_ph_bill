@@ -256,13 +256,13 @@ def get_hand_multiplier(hand: list) -> int:
 def get_hand_payout_details(hand: list) -> tuple:
     mult = get_hand_multiplier(hand)
     if mult == 5:
-        return 5, 140, 160
+        return 5, 200, 220
     elif mult == 3:
-        return 3, 100, 110
+        return 3, 120, 135
     elif mult == 2:
-        return 2, 70, 80
+        return 2, 80, 90
     else:
-        return 1, 40, 50
+        return 1, 45, 50
 
 def get_hand_title(hand: list) -> str:
     total_score = calculate_hand_score(hand)
