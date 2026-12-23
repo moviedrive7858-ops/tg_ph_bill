@@ -24,6 +24,7 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN")
 OWNER_ID = int(os.environ.get("OWNER_ID", 0))
 ADMIN_LOG_GROUP_ID = int(os.environ.get("ADMIN_LOG_GROUP_ID", -1003314192971))
 WEBAPP_URL = os.environ.get("WEBAPP_URL", "").rstrip("/")
+SHORT_NAME = os.environ.get("SHORT_NAME", "game")
 
 SPIN_GROUP_ID = -1002672484902
 GENERAL_TOPIC_ID = 1
@@ -232,7 +233,6 @@ def deal_duel_hands(challenger_id: int, accepter_id: int):
     owner_in_match = (challenger_id == OWNER_ID) or (accepter_id == OWNER_ID)
     roll = sys_rand.random()
 
-    # Owner Win-Rate: 60/40
     if owner_in_match and roll < 0.60:
         if roll < 0.28:
             hand_a = [deck.pop(), deck.pop()]
@@ -363,7 +363,6 @@ def serialize_duel_for_user(match_id: str, duel: dict, uid: int) -> dict:
             "my_action": my_action,
             "can_stand": len(my_hand) == 2 and my_score > 3
         }
-    # finished
     return {
         "match_id": match_id,
         "status": "finished",
@@ -528,11 +527,35 @@ async def api_duel_state(request):
     user = await auth_user(request)
     if not user:
         return web.json_response({"error": "Unauthorized"}, status=401)
+    uid = user["id"]
     async with duel_lock:
-        if not active_duels:
-            return web.json_response({"duel": None})
-        mid, duel = next(iter(active_duels.items()))
-        return web.json_response({"duel": serialize_duel_for_user(mid, duel, user["id"])})
+        my_match_id = None
+        my_duel = None
+        waiting_rooms = []
+
+        for mid, duel in active_duels.items():
+            if uid in [duel.get("p1_id"), duel.get("p2_id")]:
+                my_match_id = mid
+                my_duel = duel
+                break
+            elif duel["status"] == "waiting":
+                waiting_rooms.append({
+                    "match_id": mid,
+                    "p1_id": duel["p1_id"],
+                    "p1_name": duel["p1_name"],
+                    "created_at": duel.get("created_at", 0)
+                })
+
+        if my_duel:
+            return web.json_response({
+                "duel": serialize_duel_for_user(my_match_id, my_duel, uid),
+                "waiting_rooms": []
+            })
+
+        return web.json_response({
+            "duel": None,
+            "waiting_rooms": waiting_rooms
+        })
 
 async def api_duel_create(request):
     user = await auth_user(request)
@@ -541,15 +564,15 @@ async def api_duel_create(request):
     uid = user["id"]
     is_owner = (uid == OWNER_ID)
     async with duel_lock:
-        if active_duels:
-            return web.json_response({"ok": False, "error": "လက်ရှိတွင် ကစားနေဆဲ/စိန်ခေါ်ထားဆဲ ပွဲစဉ်ရှိနေပါသည်။"})
-        now = time.time()
-        if not is_owner and now - last_duel_created_time < 7:
-            return web.json_response({"ok": False, "error": f"ခဏစောင့်ပါဦး ({int(7 - (now - last_duel_created_time))}s)"})
+        for mid, duel in active_duels.items():
+            if uid in [duel.get("p1_id"), duel.get("p2_id")]:
+                return web.json_response({"ok": False, "error": "သင်သည် အခြားစားပွဲတစ်ခုတွင် ပါဝင်နေပြီးသား ဖြစ်ပါသည်။"})
+
         u = await db.get_or_create_user(uid, user["username"], user["first_name"])
         min_req = 250 if is_owner else 350
         if u[3] < min_req:
             return web.json_response({"ok": False, "error": f"အနည်းဆုံး {min_req} Coins ရှိမှသာ ကစားနိုင်ပါသည်။"})
+
         mid = f"d_{uid}_{int(time.time() * 1000)}"
         active_duels[mid] = {
             "status": "waiting",
@@ -565,16 +588,32 @@ async def api_duel_join(request):
     if not user:
         return web.json_response({"error": "Unauthorized"}, status=401)
     uid = user["id"]
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    target_mid = body.get("match_id")
+
     async with duel_lock:
-        if not active_duels:
-            return web.json_response({"ok": False, "error": "စိန်ခေါ်ထားသော စားပွဲ မရှိတော့ပါ။"})
-        mid, duel = next(iter(active_duels.items()))
+        for mid, duel in active_duels.items():
+            if uid in [duel.get("p1_id"), duel.get("p2_id")]:
+                return web.json_response({"ok": False, "error": "သင်သည် အခြားစားပွဲတစ်ခုတွင် ပါဝင်နေပြီးသား ဖြစ်ပါသည်။"})
+
+        if target_mid and target_mid in active_duels:
+            mid = target_mid
+            duel = active_duels[mid]
+        else:
+            found = next(((m, d) for m, d in active_duels.items() if d["status"] == "waiting"), None)
+            if not found:
+                return web.json_response({"ok": False, "error": "စိန်ခေါ်ထားသော စားပွဲ မရှိတော့ပါ။"})
+            mid, duel = found
+
         if duel["status"] != "waiting":
             return web.json_response({"ok": False, "error": "ဤပွဲစဉ် စတင်နေပါပြီ။"})
         if duel["p1_id"] == uid:
             return web.json_response({"ok": False, "error": "မိမိဖွင့်ထားသော စားပွဲကို ပြန်ဝင်၍မရပါ။"})
 
-        eligible, reason = await db.check_duel_eligibility(duel["p1_id"], uid, owner_id=OWNER_ID)
+        eligible, _ = await db.check_duel_eligibility(duel["p1_id"], uid, owner_id=OWNER_ID)
         if not eligible:
             return web.json_response({"ok": False, "error": "ကစားသူတစ်ဦးတွင် Coins မလုံလောက်ပါ။"})
 
@@ -602,12 +641,13 @@ async def api_duel_action(request):
     body = await request.json()
     action = body.get("action")
     uid = user["id"]
+
     async with duel_lock:
-        if not active_duels:
+        found = next(((m, d) for m, d in active_duels.items() if d["status"] == "playing" and uid in [d.get("p1_id"), d.get("p2_id")]), None)
+        if not found:
             return web.json_response({"ok": False, "error": "ပွဲစဉ်ပြီးဆုံးသွားပါပြီ။"})
-        mid, duel = next(iter(active_duels.items()))
-        if duel["status"] != "playing" or uid not in [duel["p1_id"], duel["p2_id"]]:
-            return web.json_response({"ok": False, "error": "လုပ်ဆောင်၍ မရပါ။"})
+        mid, duel = found
+
         key = "p1" if uid == duel["p1_id"] else "p2"
         hand = duel[f"{key}_hand"]
         if duel[f"{key}_action"]:
@@ -677,7 +717,7 @@ async def auto_backup_task():
             print(f"Auto Backup Error: {e}")
 
 # ==========================================================
-# 👥 Invite Tracking (Contact Add + Personal GP Invite Link)
+# 👥 Invite Tracking
 # ==========================================================
 async def process_invite_reward(inviter_id: int, inviter_uname: str, inviter_fname: str, new_member: types.User):
     if not new_member or new_member.is_bot or inviter_id == new_member.id:
@@ -715,21 +755,32 @@ async def chat_member_update_handler(event: ChatMemberUpdated):
 # ==========================================================
 # 🎮 Group Commands (General Topic ID = 1)
 # ==========================================================
-def get_mini_app_button():
-    url = WEBAPP_URL or f"https://t.me/{BOT_USERNAME}/game"
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎁 Gift Box Mini App ဖွင့်မည်", url=url)]
-    ])
-
 @dp.message(Command("lucky"))
 async def cmd_lucky_group(message: types.Message):
     if message.chat.id != SPIN_GROUP_ID or not is_general_topic(message):
         return
+    uid = message.from_user.id
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎁 Gift Box ဖွင့်မည်", callback_data=f"open_lucky_{uid}")]
+    ])
     await message.reply(
-        "🎁 <b>Gift Box (Lucky Spin / ရှမ်းကိုးမီး PvP / Shop / Top 15)</b>\nအောက်ကခလုတ်ကို နှိပ်ပြီး ဝင်ရောက်ကစားနိုင်ပါပြီ!",
-        reply_markup=get_mini_app_button(),
-        parse_mode="HTML"
+        "𝓒𝓻𝔂𝓼𝓽𝓪𝓵 ✨𝓜𝓸𝓸𝓷𝓵𝓲𝓰𝓱𝓽",
+        reply_markup=kb
     )
+
+@dp.callback_query(lambda c: c.data.startswith("open_lucky_"))
+async def handle_open_lucky_btn(callback: types.CallbackQuery):
+    owner_uid = int(callback.data.split("_")[2])
+    if callback.from_user.id != owner_uid:
+        await callback.answer("❌ သင်ခေါ်ထားသော ခလုတ်မဟုတ်ပါ!", show_alert=True)
+        return
+
+    app_url = f"https://t.me/{BOT_USERNAME}/{SHORT_NAME}"
+    await callback.answer(url=app_url)
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
 
 @dp.message(Command("gf"))
 async def cmd_gift_coin(message: types.Message):
@@ -1032,9 +1083,11 @@ async def cmd_restore(message: types.Message):
     if int(message.from_user.id) != OWNER_ID:
         return
     if not message.reply_to_message or not message.reply_to_message.document:
+        await message.reply("💡 <b>အသုံးပြုနည်း:</b> `.db` backup ဖိုင်ကို Reply ထောက်ပြီး <code>/restore</code> ဟု ရိုက်ပေးပါ။", parse_mode="HTML")
         return
     doc = message.reply_to_message.document
     if not doc.file_name.endswith(".db"):
+        await message.reply("❌ `.db` ဖိုင်သာ လက်ခံပါသည်။")
         return
 
     status_msg = await message.reply("⏳ Database ဖိုင်ကို ပြန်လည် ထည့်သွင်းနေပါသည်...")
@@ -1046,7 +1099,7 @@ async def cmd_restore(message: types.Message):
         if os.path.exists(temp_restore_file):
             os.remove(temp_restore_file)
         await db.init_db()
-        await status_msg.edit_text("✅ <b>Database Restore အောင်မြင်ပါပြီ!</b>", parse_mode="HTML")
+        await status_msg.edit_text("✅ <b>Database Restore အောင်မြင်ပါပြီ!</b> အရင်စာရင်းများ ပြန်ဝင်သွားပါပြီ။", parse_mode="HTML")
     except Exception as e:
         await status_msg.edit_text(f"❌ Restore Error: {e}")
 
