@@ -918,7 +918,8 @@ async def cmd_lucky_group(message: types.Message):
 @dp.message(Command("gf"))
 async def cmd_gift_coin(message: types.Message):
     if message.chat.id != SPIN_GROUP_ID or not is_general_topic(message):
-    return
+        return
+
     sender = message.from_user
     if not sender or sender.is_bot:
         return
