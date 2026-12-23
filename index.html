@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Lucky Mini Game</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --accent: #f59e0b; --text: #f8fafc; --muted: #94a3b8; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 14px 14px 80px; }
+    .header { display: flex; justify-content: space-between; align-items: center; background: var(--card); padding: 12px 14px; border-radius: 14px; margin-bottom: 14px; }
+    .stat { font-size: 14px; font-weight: 700; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    .card { background: var(--card); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+    .btn { width: 100%; border: none; border-radius: 12px; padding: 12px; font-size: 15px; font-weight: 700; cursor: pointer; background: var(--accent); color: #111827; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-sec { background: #334155; color: #f8fafc; margin-top: 8px; }
+    .wheel-wrap { position: relative; width: 250px; height: 250px; margin: 12px auto 16px; }
+    .pointer { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); width: 0; height: 0; border-left: 12px solid transparent; border-right: 12px solid transparent; border-top: 22px solid #ef4444; z-index: 5; }
+    #wheel { width: 100%; height: 100%; border-radius: 50%; border: 5px solid #f59e0b; transition: transform 3.8s cubic-bezier(0.17, 0.67, 0.12, 0.99); }
+    .nav { position: fixed; bottom: 0; left: 0; right: 0; background: #020617; display: flex; border-top: 1px solid #1e293b; }
+    .nav button { flex: 1; background: none; border: none; color: var(--muted); padding: 12px 4px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .nav button.active { color: var(--accent); }
+    input, select { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #334155; background: #0f172a; color: #fff; margin: 8px 0; font-size: 14px; }
+    .cards-row { display: flex; gap: 8px; justify-content: center; margin: 12px 0; }
+    .p-card { width: 58px; height: 84px; background: #fff; color: #111; border-radius: 8px; display: flex; flex-direction: column; justify-content: center; align-items: center; font-size: 18px; font-weight: 800; }
+    .p-card.red { color: #dc2626; }
+    .row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #334155; font-size: 14px; }
+    .msg { text-align: center; font-size: 14px; margin-top: 10px; color: #fde047; min-height: 20px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>👤 <span id="u-name">Loading...</span></div>
+    <div class="stat">🪙 <span id="u-coins">0</span> | 🎟️ <span id="u-tokens">0</span></div>
+  </div>
+
+  <!-- Spin Tab -->
+  <div id="tab-spin" class="tab-pane active">
+    <div class="card" style="text-align:center;">
+      <div class="wheel-wrap">
+        <div class="pointer"></div>
+        <canvas id="wheel" width="300" height="300"></canvas>
+      </div>
+      <button id="btn-spin" class="btn" onclick="doSpin()">🎰 SPIN (1 Token)</button>
+      <div id="spin-msg" class="msg"></div>
+      <button class="btn btn-sec" onclick="copyInvite()">🔗 Copy Invite Link</button>
+    </div>
+  </div>
+
+  <!-- Cards Tab -->
+  <div id="tab-cards" class="tab-pane">
+    <div class="card" id="duel-area" style="text-align:center;">Loading table...</div>
+    <div id="duel-msg" class="msg"></div>
+  </div>
+
+  <!-- Shop Tab -->
+  <div id="tab-shop" class="tab-pane">
+    <div class="card">
+      <h3 style="margin-top:0;">📱 ဖုန်းဘေလ် လဲလှယ်ရန် (1,000 Coins)</h3>
+      <select id="bill-op">
+        <option value="MPT">MPT</option><option value="ATOM">ATOM</option>
+        <option value="Ooredoo">Ooredoo</option><option value="Mytel">Mytel</option>
+      </select>
+      <input id="bill-phone" placeholder="09xxxxxxxxx" />
+      <button class="btn" onclick="redeemBill()">ဖုန်းဘေလ် လဲမည်</button>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0;">🎁 Profile Gift လဲလှယ်ရန်</h3>
+      <select id="gift-item"></select>
+      <input id="gift-username" placeholder="@username" />
+      <button class="btn" onclick="redeemGift()">Gift လဲမည်</button>
+      <div id="shop-msg" class="msg"></div>
+    </div>
+  </div>
+
+  <!-- Top 15 Tab -->
+  <div id="tab-top" class="tab-pane">
+    <div class="card">
+      <h3 style="margin-top:0;">🏆 Top 15 Leaderboard</h3>
+      <div id="top-list"></div>
+      <div id="my-rank" class="msg"></div>
+    </div>
+  </div>
+
+  <div class="nav">
+    <button class="active" onclick="switchTab('spin', this)">🎰 Spin</button>
+    <button onclick="switchTab('cards', this)">🃏 Cards</button>
+    <button onclick="switchTab('shop', this)">🛍 Shop</button>
+    <button onclick="switchTab('top', this)">🏆 Top 15</button>
+  </div>
+
+  <script>
+    const tg = window.Telegram.WebApp;
+    tg.ready(); tg.expand();
+    const initData = tg.initData || "";
+    const PRIZES = [0, 50, 100, 150, 200, 300, 500, 1000];
+    const COLORS = ["#334155","#0ea5e9","#10b981","#8b5cf6","#f59e0b","#ec4899","#ef4444","#eab308"];
+    let inviteLink = "", wheelAngle = 0, spinning = false, pollTimer = null;
+
+    function api(path, opts = {}) {
+      opts.headers = Object.assign({ "Content-Type": "application/json", "X-Telegram-Init-Data": initData }, opts.headers || {});
+      return fetch(path, opts).then(r => r.json());
+    }
+
+    function drawWheel() {
+      const c = document.getElementById("wheel"), ctx = c.getContext("2d");
+      const arc = (2 * Math.PI) / PRIZES.length;
+      PRIZES.forEach((p, i) => {
+        ctx.beginPath(); ctx.fillStyle = COLORS[i];
+        ctx.moveTo(150, 150); ctx.arc(150, 150, 150, i * arc - Math.PI / 2, (i + 1) * arc - Math.PI / 2);
+        ctx.fill(); ctx.save();
+        ctx.translate(150, 150); ctx.rotate(i * arc + arc / 2 - Math.PI / 2);
+        ctx.textAlign = "right"; ctx.fillStyle = "#fff"; ctx.font = "bold 20px sans-serif";
+        ctx.fillText(p === 0 ? "0" : p, 132, 7); ctx.restore();
+      });
+    }
+
+    async function loadMe() {
+      const d = await api("/api/me");
+      if (d.error) return;
+      document.getElementById("u-name").textContent = d.first_name;
+      document.getElementById("u-coins").textContent = d.coins;
+      document.getElementById("u-tokens").textContent = d.tokens;
+      inviteLink = d.invite_link || "";
+      const sel = document.getElementById("gift-item");
+      sel.innerHTML = d.gift_items.map(g => `<option value="${g.key}">${g.name} (${g.price} Coins)</option>`).join("");
+    }
+
+    async function doSpin() {
+      if (spinning) return;
+      spinning = true;
+      document.getElementById("btn-spin").disabled = true;
+      document.getElementById("spin-msg").textContent = "လှည့်နေပါသည်...";
+      const res = await api("/api/spin", { method: "POST" });
+      if (!res.ok) {
+        document.getElementById("spin-msg").textContent = res.error;
+        spinning = false; document.getElementById("btn-spin").disabled = false; return;
+      }
+      const slice = 360 / PRIZES.length;
+      const target = 360 - (res.prize_index * slice + slice / 2);
+      wheelAngle += 1800 + (target - (wheelAngle % 360) + 360) % 360;
+      document.getElementById("wheel").style.transform = `rotate(${wheelAngle}deg)`;
+      setTimeout(() => {
+        document.getElementById("u-coins").textContent = res.coins;
+        document.getElementById("u-tokens").textContent = res.tokens;
+        document.getElementById("spin-msg").textContent = res.prize > 0 ? `🎉 ${res.prize} Coins ကံထူးပါသည်!` : "😢 Try Again (0 Coin)";
+        spinning = false; document.getElementById("btn-spin").disabled = false;
+      }, 3900);
+    }
+
+    function copyInvite() {
+      if (!inviteLink) return;
+      navigator.clipboard?.writeText(inviteLink);
+      tg.showAlert("Invite Link ကို Copy ကူးပြီးပါပြီ!");
+    }
+
+    async function loadTop() {
+      const d = await api("/api/top15");
+      document.getElementById("top-list").innerHTML = (d.top || []).map(x =>
+        `<div class="row"><span>#${x.rank} ${x.username ? "@" + x.username : x.name}</span><b>${x.coins.toLocaleString()} Coins</b></div>`
+      ).join("");
+      document.getElementById("my-rank").textContent = d.my_rank ? `သင့်အဆင့်: #${d.my_rank}` : "";
+    }
+
+    async function redeemBill() {
+      const res = await api("/api/redeem", { method: "POST", body: JSON.stringify({
+        type: "bill", operator: document.getElementById("bill-op").value, phone: document.getElementById("bill-phone").value
+      })});
+      document.getElementById("shop-msg").textContent = res.ok ? "✅ ဖုန်းဘေလ် တောင်းဆိုမှု အောင်မြင်ပါသည်။" : res.error;
+      if (res.ok) document.getElementById("u-coins").textContent = res.coins;
+    }
+
+    async function redeemGift() {
+      const res = await api("/api/redeem", { method: "POST", body: JSON.stringify({
+        type: "gift", item_key: document.getElementById("gift-item").value, username: document.getElementById("gift-username").value
+      })});
+      document.getElementById("shop-msg").textContent = res.ok ? "✅ Gift တောင်းဆိုမှု အောင်မြင်ပါသည်။" : res.error;
+      if (res.ok) document.getElementById("u-coins").textContent = res.coins;
+    }
+
+    function renderCards(hand) {
+      return `<div class="cards-row">${hand.map(([r,s]) => `<div class="p-card ${s.includes('♥')||s.includes('♦')?'red':''}">${r}<br>${s}</div>`).join("")}</div>`;
+    }
+
+    async function pollDuel() {
+      const { duel } = await api("/api/duel/state");
+      const box = document.getElementById("duel-area");
+      if (!duel) {
+        box.innerHTML = `<p>လက်ရှိ စားပွဲမရှိသေးပါ။</p><button class="btn" onclick="createDuel()">🃏 စားပွဲဖွင့်မည် (50 Coins)</button>`;
+        return;
+      }
+      if (duel.status === "waiting") {
+        box.innerHTML = `<p><b>${duel.p1_name}</b> က စိန်ခေါ်ထားပါသည်!</p>` +
+          (duel.is_p1 ? `<p>ပြိုင်ဘက်ကို စောင့်နေပါသည်...</p>` : `<button class="btn" onclick="joinDuel()">ဝင်ဆော့မည်</button>`);
+      } else if (duel.status === "playing") {
+        let html = `<div><b>${duel.p1_name}</b> ${duel.p1_action?"✅":"⏳"} VS <b>${duel.p2_name}</b> ${duel.p2_action?"✅":"⏳"}</div>`;
+        if (duel.is_player) {
+          html += renderCards(duel.my_hand) + `<p>${duel.my_title}</p>`;
+          if (!duel.my_action) {
+            html += `<button class="btn" onclick="duelAct('hit')">📥 ဖဲ ၁ ချပ် ဆွဲမည်</button>`;
+            if (duel.can_stand) html += `<button class="btn btn-sec" onclick="duelAct('stand')">✋ နေမည်</button>`;
+          }
+        }
+        box.innerHTML = html;
+      } else {
+        box.innerHTML = `<div><b>${duel.p1_name}</b> (${duel.p1_title})</div>${renderCards(duel.p1_hand)}` +
+          `<div><b>${duel.p2_name}</b> (${duel.p2_title})</div>${renderCards(duel.p2_hand)}` +
+          `<p style="color:#fde047;font-weight:700;">🏆 Winner: ${duel.winner_key==='p1'?duel.p1_name:duel.p2_name} (+${duel.win_amt} Coins)</p>`;
+        loadMe();
+      }
+    }
+
+    async function createDuel() { const r = await api("/api/duel/create", { method: "POST" }); document.getElementById("duel-msg").textContent = r.ok ? "" : r.error; pollDuel(); }
+    async function joinDuel() { const r = await api("/api/duel/join", { method: "POST" }); document.getElementById("duel-msg").textContent = r.ok ? "" : r.error; pollDuel(); }
+    async function duelAct(action) { const r = await api("/api/duel/action", { method: "POST", body: JSON.stringify({ action }) }); document.getElementById("duel-msg").textContent = r.ok ? "" : r.error; pollDuel(); }
+
+    function switchTab(id, btn) {
+      document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll(".nav button").forEach(b => b.classList.remove("active"));
+      document.getElementById("tab-" + id).classList.add("active");
+      btn.classList.add("active");
+      if (id === "top") loadTop();
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      if (id === "cards") { pollDuel(); pollTimer = setInterval(pollDuel, 1500); }
+    }
+
+    drawWheel();
+    loadMe();
+  </script>
+</body>
+</html>
