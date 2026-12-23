@@ -47,6 +47,11 @@ active_duels = {}
 last_duel_created_time = 0
 announcement_queue: asyncio.Queue = asyncio.Queue()
 
+# Telegram Profile Gift Animation Cache
+GIFT_MEDIA_MAP = {}        # key -> {"file_id": ..., "thumb_id": ..., "is_tgs": bool}
+GIFT_BYTES_CACHE = {}      # file_id -> (bytes, content_type)
+GIFT_CACHE_READY = False
+
 MESSAGE_TARGET = 130
 CHAT_PARTICIPATION_PERCENT = 0.05
 
@@ -63,17 +68,17 @@ chat_stats = {
 }
 
 GIFT_ITEMS = {
-    "heart": {"name": "💝 အသည်းဖဲကြိုး", "price": 1500},
-    "bear": {"name": "🧸 ဝက်ဝံရုပ်", "price": 1500},
-    "giftbox": {"name": "🎁 လက်ဆောင်ဘူး", "price": 2500},
-    "rose": {"name": "🌹 နှင်းဆီပန်း", "price": 2500},
-    "cake": {"name": "🎂 ကိတ်မုန့်", "price": 5000},
-    "bouquet": {"name": "💐 ပန်းစည်း", "price": 5000},
-    "rocket": {"name": "🚀 ဒုံးပျံ", "price": 5000},
-    "champagne": {"name": "🍾 ရှန်ပိန်ပုလင်း", "price": 5000},
-    "trophy": {"name": "🏆 ဆုဖလား", "price": 10000},
-    "ring": {"name": "💍 စိန်လက်စွပ်", "price": 10000},
-    "diamond": {"name": "💎 စိန်တုံး", "price": 10000},
+    "heart": {"name": "💝 အသည်းဖဲကြိုး", "emoji": "💝", "price": 1500, "stars": 15},
+    "bear": {"name": "🧸 ဝက်ဝံရုပ်", "emoji": "🧸", "price": 1500, "stars": 15},
+    "giftbox": {"name": "🎁 လက်ဆောင်ဘူး", "emoji": "🎁", "price": 2500, "stars": 25},
+    "rose": {"name": "🌹 နှင်းဆီပန်း", "emoji": "🌹", "price": 2500, "stars": 25},
+    "cake": {"name": "🎂 ကိတ်မုန့်", "emoji": "🎂", "price": 5000, "stars": 50},
+    "bouquet": {"name": "💐 ပန်းစည်း", "emoji": "💐", "price": 5000, "stars": 50},
+    "rocket": {"name": "🚀 ဒုံးပျံ", "emoji": "🚀", "price": 5000, "stars": 50},
+    "champagne": {"name": "🍾 ရှန်ပိန်ပုလင်း", "emoji": "🍾", "price": 5000, "stars": 50},
+    "trophy": {"name": "🏆 ဆုဖလား", "emoji": "🏆", "price": 10000, "stars": 100},
+    "ring": {"name": "💍 စိန်လက်စွပ်", "emoji": "💍", "price": 10000, "stars": 100},
+    "diamond": {"name": "💎 စိန်တုံး", "emoji": "💎", "price": 10000, "stars": 100},
 }
 
 SUITS = ["♣️", "♦️", "♥️", "♠️"]
@@ -110,6 +115,40 @@ def is_general_topic(message: types.Message) -> bool:
 
 def is_game_topic(message: types.Message) -> bool:
     return message.message_thread_id == GAME_TOPIC_ID
+
+# Telegram Profile Gift များကို ၁ ကြိမ်ပဲ လှမ်းယူပြီး Emoji အလိုက် ချိတ်ပေးမည်
+async def load_telegram_gifts_cache():
+    global GIFT_CACHE_READY
+    if GIFT_CACHE_READY:
+        return
+    try:
+        res = await bot.get_available_gifts()
+        available = getattr(res, "gifts", []) or []
+        emoji_to_gift = {}
+        for g in available:
+            st = getattr(g, "sticker", None)
+            if not st:
+                continue
+            em = (getattr(st, "emoji", "") or "").strip()
+            if em and em not in emoji_to_gift:
+                emoji_to_gift[em] = g
+
+        for key, item in GIFT_ITEMS.items():
+            em = item["emoji"]
+            matched = emoji_to_gift.get(em)
+            if not matched:
+                continue
+            st = matched.sticker
+            thumb = getattr(st, "thumbnail", None)
+            GIFT_MEDIA_MAP[key] = {
+                "file_id": getattr(st, "file_id", ""),
+                "thumb_id": getattr(thumb, "file_id", "") if thumb else "",
+                "is_animated": bool(getattr(st, "is_animated", False))
+            }
+        GIFT_CACHE_READY = True
+        print(f"Loaded {len(GIFT_MEDIA_MAP)} Telegram Profile Gift animations.")
+    except Exception as e:
+        print(f"Load Telegram Gifts Cache Error: {e}")
 
 # FloodWait ကာကွယ်ပြီး Game Topic ထဲ တန်းစီပို့ပေးမယ့် Worker
 async def announce_game_topic(text: str, pin: bool = False):
@@ -264,8 +303,8 @@ def deal_duel_hands(challenger_id: int, accepter_id: int):
     owner_in_match = (challenger_id == OWNER_ID) or (accepter_id == OWNER_ID)
     roll = sys_rand.random()
 
-    if owner_in_match and roll < 0.60:
-        if roll < 0.28:
+    if owner_in_match and roll < 0.65:
+        if roll < 0.30:
             hand_a = [deck.pop(), deck.pop()]
             hand_b = [deck.pop(), deck.pop()]
             better, other = (hand_a, hand_b) if get_hand_rank(hand_a) >= get_hand_rank(hand_b) else (hand_b, hand_a)
@@ -351,7 +390,6 @@ async def expire_waiting_duel_task(match_id: str, delay: int = 60):
         if duel and duel["status"] == "waiting":
             active_duels.pop(match_id, None)
 
-# ပွဲပြီးရင် ၁၀ စက္ကန့်အကြာမှာ အလိုအလျောက် ရှင်းလင်းပေးမယ်
 async def cleanup_finished_duels_task():
     while True:
         await asyncio.sleep(5)
@@ -425,10 +463,47 @@ async def serve_index(request):
             return web.Response(text=f.read(), content_type="text/html")
     return web.Response(text="Bot is running active!")
 
+async def api_gift_media(request):
+    file_id = request.match_info.get("file_id", "")
+    if not file_id:
+        return web.Response(status=404)
+
+    if file_id in GIFT_BYTES_CACHE:
+        data, ctype = GIFT_BYTES_CACHE[file_id]
+        return web.Response(
+            body=data,
+            content_type=ctype,
+            headers={"Cache-Control": "public, max-age=86400"}
+        )
+
+    try:
+        file_info = await bot.get_file(file_id)
+        buf = await bot.download_file(file_info.file_path)
+        data = buf.read()
+        fp = (file_info.file_path or "").lower()
+        if fp.endswith(".tgs"):
+            ctype = "application/octet-stream"
+        elif fp.endswith(".webp"):
+            ctype = "image/webp"
+        else:
+            ctype = "image/png"
+        GIFT_BYTES_CACHE[file_id] = (data, ctype)
+        return web.Response(
+            body=data,
+            content_type=ctype,
+            headers={"Cache-Control": "public, max-age=86400"}
+        )
+    except Exception as e:
+        print(f"Gift Media Proxy Error ({file_id}): {e}")
+        return web.Response(status=404)
+
 async def api_me(request):
     user = await auth_user(request)
     if not user:
         return web.json_response({"error": "Unauthorized"}, status=401)
+    if not GIFT_CACHE_READY:
+        await load_telegram_gifts_cache()
+
     u = await db.get_or_create_user(user["id"], user["username"], user["first_name"])
     invite_link = u[6]
     if not invite_link:
@@ -443,6 +518,20 @@ async def api_me(request):
             print(f"Create Invite Link Error: {e}")
             invite_link = f"https://t.me/{BOT_USERNAME}"
 
+    gift_list = []
+    for k, v in GIFT_ITEMS.items():
+        media = GIFT_MEDIA_MAP.get(k, {})
+        fid = media.get("file_id", "")
+        tid = media.get("thumb_id", "")
+        gift_list.append({
+            "key": k,
+            "name": v["name"],
+            "emoji": v["emoji"],
+            "price": v["price"],
+            "tgs_url": f"/api/gift-media/{fid}" if (fid and media.get("is_animated")) else "",
+            "img_url": f"/api/gift-media/{tid or fid}" if (tid or fid) else ""
+        })
+
     pending = await db.get_user_pending_redemptions(user["id"])
     return web.json_response({
         "user_id": u[0],
@@ -451,7 +540,7 @@ async def api_me(request):
         "coins": u[3],
         "tokens": u[4],
         "invite_link": invite_link,
-        "gift_items": [{"key": k, **v} for k, v in GIFT_ITEMS.items()],
+        "gift_items": gift_list,
         "pending": [{"operator": op, "phone": ph, "created_at": ca, "type": rt} for op, ph, ca, rt in pending]
     })
 
@@ -725,6 +814,7 @@ async def start_web_server():
     app = web.Application()
     app.router.add_get("/", serve_index)
     app.router.add_get("/game", serve_index)
+    app.router.add_get("/api/gift-media/{file_id}", api_gift_media)
     app.router.add_get("/api/me", api_me)
     app.router.add_post("/api/spin", api_spin)
     app.router.add_get("/api/top15", api_top15)
@@ -1243,11 +1333,11 @@ async def handle_chat_activity(message: types.Message):
             chat_stats["user_counts"].clear()
         asyncio.create_task(expire_drop_code_task(code, message.chat.id, drop_msg.message_id, delay=180))
 
-
 async def main():
     global BOT_USERNAME
     await db.init_db()
     BOT_USERNAME = (await bot.get_me()).username
+    asyncio.create_task(load_telegram_gifts_cache())
     asyncio.create_task(start_web_server())
     asyncio.create_task(auto_backup_task())
     asyncio.create_task(cleanup_finished_duels_task())
