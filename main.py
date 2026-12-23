@@ -28,6 +28,7 @@ SHORT_NAME = os.environ.get("SHORT_NAME", "game")
 
 SPIN_GROUP_ID = -1002672484902
 GENERAL_TOPIC_ID = 1
+GAME_TOPIC_ID = 1328866
 
 if not BOT_TOKEN:
     raise ValueError("ERROR: Render Environment Variables တွင် BOT_TOKEN မသတ်မှတ်ရသေးပါ။")
@@ -105,16 +106,28 @@ def is_valid_chat_message(text: str) -> bool:
 def is_general_topic(message: types.Message) -> bool:
     return message.message_thread_id is None or message.message_thread_id == GENERAL_TOPIC_ID
 
-async def announce_general(text: str, pin: bool = False):
+def is_game_topic(message: types.Message) -> bool:
+    return message.message_thread_id == GAME_TOPIC_ID
+
+async def announce_game_topic(text: str, pin: bool = False):
     try:
-        kwargs = {"chat_id": SPIN_GROUP_ID, "text": text, "parse_mode": "HTML"}
-        if GENERAL_TOPIC_ID and GENERAL_TOPIC_ID != 1:
-            kwargs["message_thread_id"] = GENERAL_TOPIC_ID
-        msg = await bot.send_message(**kwargs)
+        msg = await bot.send_message(
+            chat_id=SPIN_GROUP_ID,
+            message_thread_id=GAME_TOPIC_ID,
+            text=text,
+            parse_mode="HTML"
+        )
         if pin:
             await bot.pin_chat_message(chat_id=SPIN_GROUP_ID, message_id=msg.message_id, disable_notification=True)
     except Exception as e:
-        print(f"Announce General Error: {e}")
+        print(f"Announce Game Topic Error: {e}")
+
+async def delete_msg_later(chat_id: int, message_id: int, delay: int = 15):
+    await asyncio.sleep(delay)
+    try:
+        await bot.delete_message(chat_id=chat_id, message_id=message_id)
+    except Exception:
+        pass
 
 # ==========================================================
 # 🔐 Telegram Mini App initData Verification
@@ -301,9 +314,8 @@ async def finalize_duel_match(match_id: str):
 
     w_mention = f'<a href="tg://user?id={w_id}">{clean_name(w_name)}</a>'
     l_mention = f'<a href="tg://user?id={l_id}">{clean_name(l_name)}</a>'
-    m_txt = f" ({mult}x)" if mult > 1 else ""
-    asyncio.create_task(announce_general(
-        f"🃏 {w_mention} သည် {l_mention} ထံမှ <b>+{win_amt} Coins</b>{m_txt} အနိုင်ရရှိသွားပါသည်! 👑"
+    asyncio.create_task(announce_game_topic(
+        f"🃏 {w_mention} သည် {l_mention} ဆီက ရှမ်းကိုးမီးဆော့ရာမှာ <b>+{win_amt:,} Coins</b> အနိုင်ရရှိသွားပါသည်! 👑"
     ))
 
 async def auto_resolve_duel_task(match_id: str, delay: int = 20):
@@ -417,7 +429,7 @@ async def api_me(request):
         "tokens": u[4],
         "invite_link": invite_link,
         "gift_items": [{"key": k, **v} for k, v in GIFT_ITEMS.items()],
-        "pending": [{"operator": op, "phone": ph, "type": rt} for op, ph, _, rt in pending]
+        "pending": [{"operator": op, "phone": ph, "created_at": ca, "type": rt} for op, ph, ca, rt in pending]
     })
 
 async def api_spin(request):
@@ -434,11 +446,12 @@ async def api_spin(request):
         return web.json_response({"ok": False, "error": "သင့်အကောင့်တွင် 10,000 Coins ပြည့်နေပါပြီ။"})
 
     prize_index = db.PRIZES.index(result) if result in db.PRIZES else 0
-    if result == 1000:
+    if result > 0:
         w_mention = f"@{html.escape(user['username'])}" if user["username"] else clean_name(user["first_name"])
-        asyncio.create_task(announce_general(
-            f"🎉 ဂုဏ်ယူပါတယ်! <b>{w_mention}</b> သည် Spin Wheel မှ <b>1,000 Coins</b> ကံထူးသွားပါသည်! 💰",
-            pin=True
+        is_jackpot = (result == max(db.PRIZES))
+        asyncio.create_task(announce_game_topic(
+            f"🎡 <b>{w_mention}</b> သည် Lucky Spin မှ <b>+{result:,} Coins</b> ကံထူးသွားပါသည်! 🎉",
+            pin=is_jackpot
         ))
 
     return web.json_response({
@@ -753,18 +766,11 @@ async def chat_member_update_handler(event: ChatMemberUpdated):
             await process_invite_reward(event.from_user.id, event.from_user.username, event.from_user.first_name, new_member)
 
 # ==========================================================
-# 🎮 Group Commands (General Topic ID = 1)
+# 🎮 Group Commands (Game Topic ID = 1328866)
 # ==========================================================
-async def delete_msg_later(chat_id: int, message_id: int, delay: int = 15):
-    await asyncio.sleep(delay)
-    try:
-        await bot.delete_message(chat_id=chat_id, message_id=message_id)
-    except Exception:
-        pass
-
 @dp.message(Command("lucky"))
 async def cmd_lucky_group(message: types.Message):
-    if message.chat.id != SPIN_GROUP_ID or not is_general_topic(message):
+    if message.chat.id != SPIN_GROUP_ID or not is_game_topic(message):
         return
     app_url = f"https://t.me/{BOT_USERNAME}/{SHORT_NAME}"
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -778,7 +784,7 @@ async def cmd_lucky_group(message: types.Message):
 
 @dp.message(Command("gf"))
 async def cmd_gift_coin(message: types.Message):
-    if message.chat.id != SPIN_GROUP_ID or not is_general_topic(message):
+    if message.chat.id != SPIN_GROUP_ID or not is_game_topic(message):
         return
     sender = message.from_user
     if not sender or sender.is_bot:
@@ -806,7 +812,7 @@ async def cmd_gift_coin(message: types.Message):
     if not success:
         err_map = {
             "OWNER_INSUFFICIENT": "❌ Owner လက်ကျန် Coins မလုံလောက်ပါ။",
-            "INSUFFICIENT_BALANCE": "❌ အနည်းဆုံး 360 Coins ရှိမှသာ လွှဲခွင့်ရှိပါသည်။",
+            "INSUFFICIENT_BALANCE": "❌ အနည်းဆုံး 350 Coins ရှိမှသာ လွှဲခွင့်ရှိပါသည်။",
             "COOLDOWN_20H": "❌ ဤ Member ထံသို့ နာရီ ၂၀ အတွင်း ၁ ကြိမ်သာ လွှဲခွင့်ရှိပါသည်။",
             "DAILY_LIMIT_REACHED": "❌ တစ်ရက်လျှင် လူ ၅ ဦးထံသာ လွှဲခွင့်ရှိပါသည်။"
         }
@@ -825,10 +831,9 @@ async def cmd_gift_coin(message: types.Message):
         f"🎁 <b>လက်ဆောင်ပေးပို့မှု အောင်မြင်ပါသည်!</b>\n"
         f"👤 ပေးပို့သူ: {s_mention}\n"
         f"🎯 လက်ခံသူ: {r_mention}\n"
-        f"🪙 ပမာဏ: <b>+50 Coins</b> ရောက်ရှိသွားပါပြီ! 🎉",
+        f"🪙 ပမာဏ: <b>+40 Coins</b> ရောက်ရှိသွားပါပြီ! 🎉",
         parse_mode="HTML"
     )
-
 
 # ==========================================================
 # 👑 Admin Approval & Commands
@@ -866,7 +871,7 @@ async def handle_approve_btn(callback: types.CallbackQuery):
         parse_mode="HTML"
     )
     await callback.answer("မှတ်တမ်းတင်ပြီးပါပြီ။")
-    await announce_general(announce_text, pin=True)
+    await announce_game_topic(announce_text, pin=True)
     try:
         await bot.send_message(chat_id=uid, text=user_notify)
     except Exception:
