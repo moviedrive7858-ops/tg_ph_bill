@@ -15,6 +15,7 @@ from datetime import datetime
 from aiohttp import web
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command, StateFilter
+from aiogram.exceptions import TelegramRetryAfter
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile, ChatMemberUpdated
 from aiogram.fsm.storage.memory import MemoryStorage
 
@@ -44,6 +45,7 @@ invite_lock = asyncio.Lock()
 
 active_duels = {}
 last_duel_created_time = 0
+announcement_queue: asyncio.Queue = asyncio.Queue()
 
 MESSAGE_TARGET = 130
 CHAT_PARTICIPATION_PERCENT = 0.05
@@ -109,18 +111,34 @@ def is_general_topic(message: types.Message) -> bool:
 def is_game_topic(message: types.Message) -> bool:
     return message.message_thread_id == GAME_TOPIC_ID
 
+# FloodWait ကာကွယ်ပြီး Game Topic ထဲ တန်းစီပို့ပေးမယ့် Worker
 async def announce_game_topic(text: str, pin: bool = False):
-    try:
-        msg = await bot.send_message(
-            chat_id=SPIN_GROUP_ID,
-            message_thread_id=GAME_TOPIC_ID,
-            text=text,
-            parse_mode="HTML"
-        )
-        if pin:
-            await bot.pin_chat_message(chat_id=SPIN_GROUP_ID, message_id=msg.message_id, disable_notification=True)
-    except Exception as e:
-        print(f"Announce Game Topic Error: {e}")
+    await announcement_queue.put((text, pin))
+
+async def announcement_worker_task():
+    while True:
+        text, pin = await announcement_queue.get()
+        try:
+            msg = await bot.send_message(
+                chat_id=SPIN_GROUP_ID,
+                message_thread_id=GAME_TOPIC_ID,
+                text=text,
+                parse_mode="HTML"
+            )
+            if pin:
+                await bot.pin_chat_message(
+                    chat_id=SPIN_GROUP_ID,
+                    message_id=msg.message_id,
+                    disable_notification=True
+                )
+            await asyncio.sleep(1.2)
+        except TelegramRetryAfter as e:
+            await asyncio.sleep(e.retry_after + 1)
+            await announcement_queue.put((text, pin))
+        except Exception as e:
+            print(f"Announce Queue Error: {e}")
+        finally:
+            announcement_queue.task_done()
 
 async def delete_msg_later(chat_id: int, message_id: int, delay: int = 15):
     await asyncio.sleep(delay)
@@ -310,13 +328,14 @@ async def finalize_duel_match(match_id: str):
     duel["win_amt"] = win_amt
     duel["mult"] = mult
     duel["finished_at"] = time.time()
+    duel["dismissed_by"] = set()
     last_duel_created_time = time.time()
 
     w_mention = f'<a href="tg://user?id={w_id}">{clean_name(w_name)}</a>'
     l_mention = f'<a href="tg://user?id={l_id}">{clean_name(l_name)}</a>'
-    asyncio.create_task(announce_game_topic(
+    await announce_game_topic(
         f"🃏 {w_mention} သည် {l_mention} ဆီက ရှမ်းကိုးမီးဆော့ရာမှာ <b>+{win_amt:,} Coins</b> အနိုင်ရရှိသွားပါသည်! 👑"
-    ))
+    )
 
 async def auto_resolve_duel_task(match_id: str, delay: int = 20):
     await asyncio.sleep(delay)
@@ -332,12 +351,16 @@ async def expire_waiting_duel_task(match_id: str, delay: int = 60):
         if duel and duel["status"] == "waiting":
             active_duels.pop(match_id, None)
 
+# ပွဲပြီးရင် ၁၀ စက္ကန့်အကြာမှာ အလိုအလျောက် ရှင်းလင်းပေးမယ်
 async def cleanup_finished_duels_task():
     while True:
-        await asyncio.sleep(15)
+        await asyncio.sleep(5)
         now = time.time()
         async with duel_lock:
-            to_del = [k for k, v in active_duels.items() if v["status"] == "finished" and now - v.get("finished_at", now) > 25]
+            to_del = [
+                k for k, v in active_duels.items()
+                if v["status"] == "finished" and now - v.get("finished_at", now) > 10
+            ]
             for k in to_del:
                 active_duels.pop(k, None)
 
@@ -449,10 +472,10 @@ async def api_spin(request):
     if result > 0:
         w_mention = f"@{html.escape(user['username'])}" if user["username"] else clean_name(user["first_name"])
         is_jackpot = (result == max(db.PRIZES))
-        asyncio.create_task(announce_game_topic(
+        await announce_game_topic(
             f"🎡 <b>{w_mention}</b> သည် Lucky Spin မှ <b>+{result:,} Coins</b> ကံထူးသွားပါသည်! 🎉",
             pin=is_jackpot
-        ))
+        )
 
     return web.json_response({
         "ok": True,
@@ -548,6 +571,8 @@ async def api_duel_state(request):
 
         for mid, duel in active_duels.items():
             if uid in [duel.get("p1_id"), duel.get("p2_id")]:
+                if duel["status"] == "finished" and uid in duel.get("dismissed_by", set()):
+                    continue
                 my_match_id = mid
                 my_duel = duel
                 break
@@ -570,6 +595,19 @@ async def api_duel_state(request):
             "waiting_rooms": waiting_rooms
         })
 
+async def api_duel_dismiss(request):
+    user = await auth_user(request)
+    if not user:
+        return web.json_response({"error": "Unauthorized"}, status=401)
+    uid = user["id"]
+    async with duel_lock:
+        for mid, duel in list(active_duels.items()):
+            if duel["status"] == "finished" and uid in [duel.get("p1_id"), duel.get("p2_id")]:
+                duel.setdefault("dismissed_by", set()).add(uid)
+                if len(duel["dismissed_by"]) >= 2:
+                    active_duels.pop(mid, None)
+    return web.json_response({"ok": True})
+
 async def api_duel_create(request):
     user = await auth_user(request)
     if not user:
@@ -579,6 +617,8 @@ async def api_duel_create(request):
     async with duel_lock:
         for mid, duel in active_duels.items():
             if uid in [duel.get("p1_id"), duel.get("p2_id")]:
+                if duel["status"] == "finished" and uid in duel.get("dismissed_by", set()):
+                    continue
                 return web.json_response({"ok": False, "error": "သင်သည် အခြားစားပွဲတစ်ခုတွင် ပါဝင်နေပြီးသား ဖြစ်ပါသည်။"})
 
         u = await db.get_or_create_user(uid, user["username"], user["first_name"])
@@ -610,6 +650,8 @@ async def api_duel_join(request):
     async with duel_lock:
         for mid, duel in active_duels.items():
             if uid in [duel.get("p1_id"), duel.get("p2_id")]:
+                if duel["status"] == "finished" and uid in duel.get("dismissed_by", set()):
+                    continue
                 return web.json_response({"ok": False, "error": "သင်သည် အခြားစားပွဲတစ်ခုတွင် ပါဝင်နေပြီးသား ဖြစ်ပါသည်။"})
 
         if target_mid and target_mid in active_duels:
@@ -691,6 +733,7 @@ async def start_web_server():
     app.router.add_post("/api/duel/create", api_duel_create)
     app.router.add_post("/api/duel/join", api_duel_join)
     app.router.add_post("/api/duel/action", api_duel_action)
+    app.router.add_post("/api/duel/dismiss", api_duel_dismiss)
     runner = web.AppRunner(app)
     await runner.setup()
     port = int(os.environ.get("PORT", 8080))
@@ -1194,6 +1237,7 @@ async def main():
     asyncio.create_task(start_web_server())
     asyncio.create_task(auto_backup_task())
     asyncio.create_task(cleanup_finished_duels_task())
+    asyncio.create_task(announcement_worker_task())
     print(f"Mini App Bot @{BOT_USERNAME} is running...")
     await dp.start_polling(bot, allowed_updates=["message", "callback_query", "chat_member"])
 
