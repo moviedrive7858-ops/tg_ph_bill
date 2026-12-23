@@ -755,32 +755,26 @@ async def chat_member_update_handler(event: ChatMemberUpdated):
 # ==========================================================
 # 🎮 Group Commands (General Topic ID = 1)
 # ==========================================================
+async def delete_msg_later(chat_id: int, message_id: int, delay: int = 15):
+    await asyncio.sleep(delay)
+    try:
+        await bot.delete_message(chat_id=chat_id, message_id=message_id)
+    except Exception:
+        pass
+
 @dp.message(Command("lucky"))
 async def cmd_lucky_group(message: types.Message):
     if message.chat.id != SPIN_GROUP_ID or not is_general_topic(message):
         return
-    uid = message.from_user.id
+    app_url = f"https://t.me/{BOT_USERNAME}/{SHORT_NAME}"
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎁 Gift Box ဖွင့်မည်", callback_data=f"open_lucky_{uid}")]
+        [InlineKeyboardButton(text="🎁 Gift Box ဖွင့်မည်", url=app_url)]
     ])
-    await message.reply(
+    sent = await message.reply(
         "𝓒𝓻𝔂𝓼𝓽𝓪𝓵 ✨𝓜𝓸𝓸𝓷𝓵𝓲𝓰𝓱𝓽",
         reply_markup=kb
     )
-
-@dp.callback_query(lambda c: c.data.startswith("open_lucky_"))
-async def handle_open_lucky_btn(callback: types.CallbackQuery):
-    owner_uid = int(callback.data.split("_")[2])
-    if callback.from_user.id != owner_uid:
-        await callback.answer("❌ သင်ခေါ်ထားသော ခလုတ်မဟုတ်ပါ!", show_alert=True)
-        return
-
-    app_url = f"https://t.me/{BOT_USERNAME}/{SHORT_NAME}"
-    await callback.answer(url=app_url)
-    try:
-        await callback.message.delete()
-    except Exception:
-        pass
+    asyncio.create_task(delete_msg_later(message.chat.id, sent.message_id, delay=15))
 
 @dp.message(Command("gf"))
 async def cmd_gift_coin(message: types.Message):
@@ -834,6 +828,7 @@ async def cmd_gift_coin(message: types.Message):
         f"🪙 ပမာဏ: <b>+50 Coins</b> ရောက်ရှိသွားပါပြီ! 🎉",
         parse_mode="HTML"
     )
+
 
 # ==========================================================
 # 👑 Admin Approval & Commands
