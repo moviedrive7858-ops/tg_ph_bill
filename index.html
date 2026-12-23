@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Gift Box</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <!-- Animated Telegram Gift (.tgs) ဖတ်ရန် pako + lottie-web -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
   <style>
     :root {
       --bg: #0f172a;
@@ -108,8 +111,14 @@
     .gift-item {
       background: #0f172a; padding: 10px; border-radius: 12px; text-align: center;
       border: 1px solid rgba(255,255,255,0.1); cursor: pointer; font-size: 13px;
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
     }
     .gift-item.selected { border-color: var(--accent); background: rgba(245, 158, 11, 0.15); }
+    .gift-media-box {
+      width: 58px; height: 58px; display: flex; align-items: center; justify-content: center;
+      font-size: 36px; margin-bottom: 2px;
+    }
+    .gift-media-box img { width: 54px; height: 54px; object-fit: contain; }
     .copy-box { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
     .copy-box input { margin: 0; font-size: 12px; }
     .copy-box button { width: auto; padding: 10px 14px; white-space: nowrap; }
@@ -219,6 +228,9 @@
     let lastDuelSignature = "";
     let finishedLoadedFor = null;
 
+    // TGS Lottie Cache (Client-side)
+    const tgsJsonCache = {};
+
     async function api(path, method = "GET", body = null) {
       const opts = { method, headers: { "X-Telegram-Init-Data": initData } };
       if (body) {
@@ -257,6 +269,40 @@
       });
     }
 
+    async function renderGiftMedia(container, g) {
+      // Animated .tgs ရှိရင် Client-side မှာ ဖြည်ပြီး လှုပ်ပြမည်
+      if (g.tgs_url && window.pako && window.lottie) {
+        try {
+          let animData = tgsJsonCache[g.tgs_url];
+          if (!animData) {
+            const resp = await fetch(g.tgs_url);
+            if (!resp.ok) throw new Error("tgs fetch failed");
+            const buf = await resp.arrayBuffer();
+            const jsonStr = window.pako.inflate(new Uint8Array(buf), { to: "string" });
+            animData = JSON.parse(jsonStr);
+            tgsJsonCache[g.tgs_url] = animData;
+          }
+          container.innerHTML = "";
+          window.lottie.loadAnimation({
+            container,
+            renderer: "svg",
+            loop: true,
+            autoplay: true,
+            animationData: animData
+          });
+          return;
+        } catch (e) {
+          // fallback below
+        }
+      }
+      // Static thumbnail fallback
+      if (g.img_url) {
+        container.innerHTML = `<img src="${g.img_url}" alt="${g.emoji || ""}" onerror="this.parentElement.textContent='${g.emoji || "🎁"}'" />`;
+        return;
+      }
+      container.textContent = g.emoji || "🎁";
+    }
+
     async function loadMe() {
       const data = await api("/api/me");
       if (data.error) {
@@ -272,13 +318,28 @@
       (data.gift_items || []).forEach(g => {
         const div = document.createElement("div");
         div.className = "gift-item" + (g.key === selectedGift ? " selected" : "");
-        div.innerHTML = `<div>${g.name}</div><div style="color:var(--accent);font-weight:700;margin-top:4px;">${g.price.toLocaleString()} Coins</div>`;
+
+        const mediaBox = document.createElement("div");
+        mediaBox.className = "gift-media-box";
+        mediaBox.textContent = g.emoji || "🎁";
+        div.appendChild(mediaBox);
+
+        const labelText = document.createElement("div");
+        labelText.textContent = g.name;
+        div.appendChild(labelText);
+
+        const priceText = document.createElement("div");
+        priceText.style.cssText = "color:var(--accent);font-weight:700;";
+        priceText.textContent = `${g.price.toLocaleString()} Coins`;
+        div.appendChild(priceText);
+
         div.onclick = () => {
           selectedGift = g.key;
           document.querySelectorAll(".gift-item").forEach(el => el.classList.remove("selected"));
           div.classList.add("selected");
         };
         grid.appendChild(div);
+        renderGiftMedia(mediaBox, g);
       });
 
       const pList = document.getElementById("pendingList");
