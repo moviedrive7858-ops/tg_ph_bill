@@ -1149,6 +1149,18 @@ async def cmd_restore(message: types.Message):
 # ==========================================================
 # 💬 Chat Drop စနစ် (General Topic ID = 1)
 # ==========================================================
+async def expire_drop_code_task(drop_code: str, chat_id: int, message_id: int, delay: int = 180):
+    await asyncio.sleep(delay)
+    async with claim_lock:
+        if chat_stats["active_drop_code"] == drop_code:
+            chat_stats["active_drop_code"] = None
+            chat_stats["drop_type"] = None
+            chat_stats["drop_message_id"] = None
+            try:
+                await bot.delete_message(chat_id=chat_id, message_id=message_id)
+            except Exception:
+                pass
+
 @dp.message(StateFilter(None), F.text, ~F.text.startswith("/"))
 async def handle_chat_activity(message: types.Message):
     if message.chat.id != SPIN_GROUP_ID or not is_general_topic(message):
@@ -1229,6 +1241,8 @@ async def handle_chat_activity(message: types.Message):
             chat_stats["drop_message_id"] = drop_msg.message_id
             chat_stats["claim_eligible_counts"] = dict(chat_stats["user_counts"])
             chat_stats["user_counts"].clear()
+        asyncio.create_task(expire_drop_code_task(code, message.chat.id, drop_msg.message_id, delay=180))
+
 
 async def main():
     global BOT_USERNAME
