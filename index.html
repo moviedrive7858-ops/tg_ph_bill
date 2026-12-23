@@ -152,6 +152,12 @@
         <input type="text" id="giftUsername" placeholder="@username" />
         <button class="btn btn-blue" onclick="redeemGift()">Gift လဲလှယ်မည်</button>
       </div>
+
+      <div class="card" id="pendingCard">
+        <h3 style="margin-bottom:8px;">⏳ စောင့်ဆိုင်းဆဲ တောင်းဆိုမှုများ</h3>
+        <div id="pendingList" style="font-size:13px; color:var(--muted);"></div>
+      </div>
+
       <div id="shopMsg" class="msg"></div>
     </div>
 
@@ -177,8 +183,8 @@
     if (tg) { tg.ready(); tg.expand(); }
     const initData = tg ? tg.initData : "";
 
-    const PRIZES = [10, 20, 50, 100, 200, 500, 1000];
-    const COLORS = ["#ef4444", "#f59e0b", "#10b981", "#3b82f6", "#8b5cf6", "#ec4899", "#eab308"];
+    const PRIZES = [0, 50, 100, 150, 200, 300, 500, 1000];
+    const COLORS = ["#475569", "#3b82f6", "#10b981", "#8b5cf6", "#f59e0b", "#ec4899", "#ef4444", "#eab308"];
     let currentRot = 0;
     let isSpinning = false;
     let selectedGift = "heart";
@@ -216,8 +222,8 @@
         ctx.rotate(start + step / 2);
         ctx.textAlign = "right";
         ctx.fillStyle = "#fff";
-        ctx.font = "bold 16px sans-serif";
-        ctx.fillText(p, r - 18, 6);
+        ctx.font = "bold 15px sans-serif";
+        ctx.fillText(p === 0 ? "0" : p, r - 18, 6);
         ctx.restore();
       });
     }
@@ -245,6 +251,21 @@
         };
         grid.appendChild(div);
       });
+
+      const pList = document.getElementById("pendingList");
+      if (pList) {
+        const pendings = data.pending || [];
+        if (pendings.length === 0) {
+          pList.innerHTML = "လက်ရှိ စောင့်ဆိုင်းဆဲ တောင်းဆိုမှု မရှိပါ။";
+        } else {
+          pList.innerHTML = pendings.map(p =>
+            `<div style="padding:8px 0; border-bottom:1px solid rgba(255,255,255,0.08);">
+              <div><b>${p.type === "gift" ? "🎁" : "📱"} ${p.operator}</b> — <code>${p.phone}</code></div>
+              <div style="font-size:11px; color:var(--accent); margin-top:2px;">⏳ Owner အတည်ပြုချက် စောင့်ဆိုင်းနေပါသည် (${p.created_at || ""})</div>
+            </div>`
+          ).join("");
+        }
+      }
     }
 
     async function doSpin() {
@@ -271,7 +292,9 @@
       setTimeout(() => {
         document.getElementById("balCoins").innerText = Number(res.coins).toLocaleString();
         document.getElementById("balTokens").innerText = res.tokens;
-        msg.innerText = `🎉 ဂုဏ်ယူပါတယ်! +${res.prize} Coins ရရှိပါပြီ!`;
+        msg.innerText = res.prize === 0
+          ? "😢 ကံမကောင်းပါဘူး (0 Coins)"
+          : `🎉 ဂုဏ်ယူပါတယ်! +${res.prize} Coins ရရှိပါပြီ!`;
         isSpinning = false;
         btn.disabled = false;
       }, 4100);
@@ -377,6 +400,7 @@
         document.getElementById("balCoins").innerText = Number(res.coins).toLocaleString();
         document.getElementById("shopMsg").innerText = "✅ ဖုန်းဘေလ် တောင်းဆိုမှု ပေးပို့ပြီးပါပြီ!";
         document.getElementById("billPhone").value = "";
+        loadMe();
       } else {
         document.getElementById("shopMsg").innerText = "❌ " + res.error;
       }
@@ -389,6 +413,7 @@
         document.getElementById("balCoins").innerText = Number(res.coins).toLocaleString();
         document.getElementById("shopMsg").innerText = "✅ Gift တောင်းဆိုမှု ပေးပို့ပြီးပါပြီ!";
         document.getElementById("giftUsername").value = "";
+        loadMe();
       } else {
         document.getElementById("shopMsg").innerText = "❌ " + res.error;
       }
