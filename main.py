@@ -303,8 +303,8 @@ def deal_duel_hands(challenger_id: int, accepter_id: int):
     owner_in_match = (challenger_id == OWNER_ID) or (accepter_id == OWNER_ID)
     roll = sys_rand.random()
 
-    if owner_in_match and roll < 0.65:
-        if roll < 0.30:
+    if owner_in_match and roll < 0.60:
+        if roll < 0.28:
             hand_a = [deck.pop(), deck.pop()]
             hand_b = [deck.pop(), deck.pop()]
             better, other = (hand_a, hand_b) if get_hand_rank(hand_a) >= get_hand_rank(hand_b) else (hand_b, hand_a)
