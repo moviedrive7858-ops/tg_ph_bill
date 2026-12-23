@@ -25,14 +25,27 @@ async def init_db():
                 tokens INTEGER DEFAULT 0,
                 consecutive_losses INTEGER DEFAULT 0,
                 daily_spins INTEGER DEFAULT 0,
-                last_spin_date TEXT
+                last_spin_date TEXT,
+                invite_link TEXT
             )
         """)
+        try:
+            await db.execute("ALTER TABLE users ADD COLUMN invite_link TEXT")
+        except Exception:
+            pass
+
         await db.execute("""
             CREATE TABLE IF NOT EXISTS invited_members (
                 user_id INTEGER PRIMARY KEY,
                 inviter_id INTEGER NOT NULL,
                 joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS invite_links (
+                invite_link TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
         await db.execute("""
@@ -57,20 +70,36 @@ async def init_db():
                 sender_id INTEGER NOT NULL,
                 receiver_id INTEGER NOT NULL,
                 amount INTEGER NOT NULL,
+                fee INTEGER DEFAULT 10,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        try:
+            await db.execute("ALTER TABLE transfers ADD COLUMN fee INTEGER DEFAULT 10")
+        except Exception:
+            pass
+
         await db.execute("""
             CREATE TABLE IF NOT EXISTS duels (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 player1_id INTEGER NOT NULL,
                 player2_id INTEGER NOT NULL,
                 winner_id INTEGER NOT NULL,
+                win_amount INTEGER DEFAULT 45,
+                loss_amount INTEGER DEFAULT 50,
                 match_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
         try:
             await db.execute("ALTER TABLE duels ADD COLUMN match_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
+        except Exception:
+            pass
+        try:
+            await db.execute("ALTER TABLE duels ADD COLUMN win_amount INTEGER DEFAULT 45")
+        except Exception:
+            pass
+        try:
+            await db.execute("ALTER TABLE duels ADD COLUMN loss_amount INTEGER DEFAULT 50")
         except Exception:
             pass
 
@@ -82,7 +111,6 @@ async def init_db():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
-
         await db.commit()
 
 async def get_or_create_user(user_id: int, username: str, first_name: str):
@@ -100,8 +128,26 @@ async def get_or_create_user(user_id: int, username: str, first_name: str):
             (user_id, u_name, f_name)
         )
         await db.commit()
-        cursor = await db.execute("SELECT user_id, username, first_name, coins, tokens, consecutive_losses FROM users WHERE user_id = ?", (user_id,))
+        cursor = await db.execute(
+            "SELECT user_id, username, first_name, coins, tokens, consecutive_losses, invite_link FROM users WHERE user_id = ?",
+            (user_id,)
+        )
         return await cursor.fetchone()
+
+async def save_user_invite_link(user_id: int, invite_link: str):
+    async with get_db() as db:
+        await db.execute("UPDATE users SET invite_link = ? WHERE user_id = ?", (invite_link, user_id))
+        await db.execute(
+            "INSERT OR REPLACE INTO invite_links (invite_link, user_id) VALUES (?, ?)",
+            (invite_link, user_id)
+        )
+        await db.commit()
+
+async def get_inviter_by_link(invite_link: str):
+    async with get_db() as db:
+        cursor = await db.execute("SELECT user_id FROM invite_links WHERE invite_link = ?", (invite_link,))
+        row = await cursor.fetchone()
+        return row[0] if row else None
 
 async def add_coins(user_id: int, amount: int):
     async with get_db() as db:
@@ -195,32 +241,26 @@ async def spin_wheel(user_id: int, is_owner: bool = False):
             return "NO_TOKEN", 0
             
         await db.commit()
-
         cursor = await db.execute("SELECT coins, tokens FROM users WHERE user_id = ?", (user_id,))
         res = await cursor.fetchone()
         return prize, res
 
 async def transfer_gift_coins(sender_id: int, receiver_id: int, is_owner: bool = False):
+    """လက်ခံသူ +50 Coins၊ လွှဲသူထံမှ 60 Coins (50 + fee 10) နုတ်ယူမည်"""
+    send_amount = 50
+    fee_amount = 10
+    total_deduct = send_amount + fee_amount  # 60
+
     today_start = datetime.now().strftime("%Y-%m-%d 00:00:00")
     cooldown_ago = (datetime.now() - timedelta(hours=20)).strftime("%Y-%m-%d %H:%M:%S")
 
     async with get_db() as db:
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS transfers (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                sender_id INTEGER NOT NULL,
-                receiver_id INTEGER NOT NULL,
-                amount INTEGER NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-
         c = await db.execute("SELECT coins FROM users WHERE user_id = ?", (sender_id,))
         row = await c.fetchone()
         sender_coins = row[0] if row else 0
 
         if not is_owner:
-            if sender_coins - 50 < 300:
+            if sender_coins - total_deduct < 300:
                 return False, "INSUFFICIENT_BALANCE", sender_coins
 
             c = await db.execute(
@@ -238,23 +278,23 @@ async def transfer_gift_coins(sender_id: int, receiver_id: int, is_owner: bool =
                 return False, "DAILY_LIMIT_REACHED", sender_coins
 
             cursor = await db.execute(
-                "UPDATE users SET coins = coins - 50 WHERE user_id = ? AND coins >= 350",
-                (sender_id,)
+                "UPDATE users SET coins = coins - ? WHERE user_id = ? AND coins >= ?",
+                (total_deduct, sender_id, 300 + total_deduct)
             )
             if cursor.rowcount == 0:
                 return False, "INSUFFICIENT_BALANCE", sender_coins
         else:
             cursor = await db.execute(
-                "UPDATE users SET coins = coins - 50 WHERE user_id = ? AND coins >= 50",
-                (sender_id,)
+                "UPDATE users SET coins = coins - ? WHERE user_id = ? AND coins >= ?",
+                (total_deduct, sender_id, total_deduct)
             )
             if cursor.rowcount == 0:
                 return False, "OWNER_INSUFFICIENT", sender_coins
 
-        await db.execute("UPDATE users SET coins = coins + 40 WHERE user_id = ?", (receiver_id,))
+        await db.execute("UPDATE users SET coins = coins + ? WHERE user_id = ?", (send_amount, receiver_id))
         await db.execute(
-            "INSERT INTO transfers (sender_id, receiver_id, amount) VALUES (?, ?, 40)",
-            (sender_id, receiver_id)
+            "INSERT INTO transfers (sender_id, receiver_id, amount, fee) VALUES (?, ?, ?, ?)",
+            (sender_id, receiver_id, send_amount, fee_amount)
         )
         await db.commit()
 
@@ -287,14 +327,14 @@ async def check_duel_eligibility(player1_id: int, player2_id: int, owner_id: int
 
         return True, "ELIGIBLE"
 
-async def record_duel_match(winner_id: int, loser_id: int, player1_id: int, player2_id: int, win_amount: int = 40, loss_amount: int = 50):
+async def record_duel_match(winner_id: int, loser_id: int, player1_id: int, player2_id: int, win_amount: int = 45, loss_amount: int = 50):
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     async with get_db() as db:
         await db.execute("UPDATE users SET coins = coins + ? WHERE user_id = ?", (win_amount, winner_id))
         await db.execute("UPDATE users SET coins = MAX(0, coins - ?) WHERE user_id = ?", (loss_amount, loser_id))
         await db.execute(
-            "INSERT INTO duels (player1_id, player2_id, winner_id, match_time) VALUES (?, ?, ?, ?)",
-            (player1_id, player2_id, winner_id, now_str)
+            "INSERT INTO duels (player1_id, player2_id, winner_id, win_amount, loss_amount, match_time) VALUES (?, ?, ?, ?, ?, ?)",
+            (player1_id, player2_id, winner_id, win_amount, loss_amount, now_str)
         )
         await db.commit()
 
@@ -306,10 +346,6 @@ async def record_duel_match(winner_id: int, loser_id: int, player1_id: int, play
 
 async def create_redemption(user_id: int, operator: str, phone: str, reward_type: str = "bill"):
     async with get_db() as db:
-        try:
-            await db.execute("ALTER TABLE redemptions ADD COLUMN reward_type TEXT DEFAULT 'bill'")
-        except Exception:
-            pass
         cursor = await db.execute(
             "INSERT INTO redemptions (user_id, reward_type, operator, phone, status) VALUES (?, ?, ?, ?, 'pending')",
             (user_id, reward_type, operator, phone)
@@ -329,20 +365,26 @@ async def approve_redemption(redemption_id: int):
 
 async def get_user_pending_redemptions(user_id: int):
     async with get_db() as db:
-        try:
-            await db.execute("ALTER TABLE redemptions ADD COLUMN reward_type TEXT DEFAULT 'bill'")
-        except Exception:
-            pass
         cursor = await db.execute(
             "SELECT operator, phone, created_at, reward_type FROM redemptions WHERE user_id = ? AND status = 'pending' ORDER BY id DESC",
             (user_id,)
         )
         return await cursor.fetchall()
 
-async def get_top_10():
+async def get_top_15():
     async with get_db() as db:
-        cursor = await db.execute("SELECT first_name, username, coins, tokens FROM users ORDER BY coins DESC LIMIT 10")
+        cursor = await db.execute("SELECT user_id, first_name, username, coins, tokens FROM users ORDER BY coins DESC LIMIT 15")
         return await cursor.fetchall()
+
+async def get_user_rank(user_id: int):
+    async with get_db() as db:
+        c = await db.execute("SELECT coins FROM users WHERE user_id = ?", (user_id,))
+        row = await c.fetchone()
+        if not row:
+            return None
+        user_coins = row[0]
+        c_rank = await db.execute("SELECT COUNT(*) + 1 FROM users WHERE coins > ?", (user_coins,))
+        return (await c_rank.fetchone())[0]
 
 async def get_user_detail(user_id: int):
     seven_days_ago = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
