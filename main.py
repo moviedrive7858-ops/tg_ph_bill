@@ -15,7 +15,7 @@ from datetime import datetime
 from aiohttp import web
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command, StateFilter
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile, ChatMemberUpdated, WebAppInfo
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile, ChatMemberUpdated
 from aiogram.fsm.storage.memory import MemoryStorage
 
 import database as db
@@ -713,39 +713,21 @@ async def chat_member_update_handler(event: ChatMemberUpdated):
             await process_invite_reward(event.from_user.id, event.from_user.username, event.from_user.first_name, new_member)
 
 # ==========================================================
-# 🎮 Group & Private Commands
+# 🎮 Group Commands (General Topic ID = 1)
 # ==========================================================
-def get_mini_app_button(is_private: bool = False):
+def get_mini_app_button():
     url = WEBAPP_URL or f"https://t.me/{BOT_USERNAME}/game"
-    if is_private and WEBAPP_URL:
-        return InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🎮 Mini Game ဖွင့်မည်", web_app=WebAppInfo(url=WEBAPP_URL))]
-        ])
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎮 Mini Game ဖွင့်မည်", url=url)]
+        [InlineKeyboardButton(text="🎁 Gift Box Mini App ဖွင့်မည်", url=url)]
     ])
 
-@dp.message(Command("start"))
-async def start_cmd(message: types.Message):
-    if message.chat.type != "private":
-        return
-    u = await db.get_or_create_user(message.from_user.id, message.from_user.username, message.from_user.first_name)
-    await message.reply(
-        f"👋 မင်္ဂလာပါ <b>{clean_name(message.from_user.first_name)}</b>!\n\n"
-        f"🪙 Coins: <b>{u[3]}</b>\n"
-        f"🎟️ Spin Tokens: <b>{u[4]}</b>\n\n"
-        f"အောက်ကခလုတ်ကို နှိပ်ပြီး Mini Game (Spin, ရှမ်းကိုးမီး PvP, Shop, Top 15) ကို ဖွင့်လိုက်ပါ။",
-        reply_markup=get_mini_app_button(is_private=True),
-        parse_mode="HTML"
-    )
-
-@dp.message(Command("game"))
-async def cmd_game_group(message: types.Message):
+@dp.message(Command("lucky"))
+async def cmd_lucky_group(message: types.Message):
     if message.chat.id != SPIN_GROUP_ID or not is_general_topic(message):
         return
     await message.reply(
-        "🎮 <b>Lucky Spin / ရှမ်းကိုးမီး PvP / Shop / Top 15</b> တို့ကို Mini App ထဲတွင် ကစားနိုင်ပါပြီ!",
-        reply_markup=get_mini_app_button(is_private=False),
+        "🎁 <b>Gift Box (Lucky Spin / ရှမ်းကိုးမီး PvP / Shop / Top 15)</b>\nအောက်ကခလုတ်ကို နှိပ်ပြီး ဝင်ရောက်ကစားနိုင်ပါပြီ!",
+        reply_markup=get_mini_app_button(),
         parse_mode="HTML"
     )
 
@@ -868,6 +850,45 @@ async def cmd_top15(message: types.Message):
         text += f"{i}. {f'@{html.escape(un)}' if un else clean_name(fn)} — <b>{c:,} Coins</b>\n"
     await message.reply(text, parse_mode="HTML")
 
+@dp.message(Command("detail"))
+async def cmd_detail(message: types.Message):
+    if int(message.from_user.id) != OWNER_ID:
+        return
+
+    target_id = None
+    if message.reply_to_message and message.reply_to_message.from_user:
+        t = message.reply_to_message.from_user
+        target_id = t.id
+        await db.get_or_create_user(target_id, t.username, t.first_name)
+    else:
+        args = message.text.split()
+        if len(args) > 1:
+            param = args[1].strip()
+            if param.isdigit():
+                target_id = int(param)
+            elif param.startswith("@"):
+                target_id = await db.get_user_by_username(param)
+
+    if not target_id:
+        await message.reply("💡 <b>အသုံးပြုနည်း:</b> <code>/detail @username</code> သို့မဟုတ် စာကို Reply ထောက်၍ ရိုက်ပါ။", parse_mode="HTML")
+        return
+
+    data = await db.get_user_detail(target_id)
+    if not data:
+        await message.reply("❌ မှတ်တမ်း မတွေ့ပါ။")
+        return
+
+    u, inv_count = data
+    u_display = f"@{html.escape(u[1])}" if u[1] else clean_name(u[2])
+    await message.reply(
+        f"🔍 <b>အကောင့် စစ်ဆေးချက်:</b>\n\n"
+        f"👤 အမည်: {clean_name(u[2])} ({u_display})\n"
+        f"🆔 User ID: <code>{u[0]}</code>\n"
+        f"🪙 Coins: <b>{u[3]:,}</b> | 🎟️ Token: <b>{u[4]} ခု</b>\n"
+        f"👥 Add ခဲ့သူ (နောက်ဆုံး ၇ ရက်): <b>{inv_count} ယောက်</b>",
+        parse_mode="HTML"
+    )
+
 @dp.message(Command("givecoin"))
 async def cmd_givecoin(message: types.Message):
     if int(message.from_user.id) != OWNER_ID:
@@ -903,6 +924,131 @@ async def cmd_givetoken(message: types.Message):
     if target_id and amount > 0:
         new_t = await db.add_tokens(target_id, amount)
         await message.reply(f"🎟️ +{amount} Token ထည့်ပေးလိုက်ပါပြီ! (လက်ရှိ: <b>{new_t} ခု</b>)", parse_mode="HTML")
+
+@dp.message(Command("deduct"))
+async def cmd_deduct(message: types.Message):
+    if int(message.from_user.id) != OWNER_ID:
+        return
+
+    args = message.text.strip().split()
+    target_id, target_name, item_type, amount = None, "", "coin", 0
+
+    if message.reply_to_message and message.reply_to_message.from_user:
+        t = message.reply_to_message.from_user
+        if t.is_bot:
+            await message.reply("❌ Bot များထံမှ နှုတ်ယူ၍ မရပါ။")
+            return
+        target_id = t.id
+        target_name = clean_name(t.first_name)
+        await db.get_or_create_user(target_id, t.username, t.first_name)
+
+        if len(args) == 2 and args[1].isdigit():
+            amount = int(args[1])
+        elif len(args) >= 3:
+            item_type = "token" if args[1].lower() in ["token", "tokens"] else "coin"
+            amount = next((int(a) for a in args[1:] if a.isdigit()), 0)
+        else:
+            await message.reply(
+                "💡 <b>Reply ဖြင့် နှုတ်နည်း:</b>\n"
+                "• Coins နှုတ်ရန်: <code>/deduct 50</code> သို့မဟုတ် <code>/deduct coin 50</code>\n"
+                "• Token နှုတ်ရန်: <code>/deduct token 1</code>",
+                parse_mode="HTML"
+            )
+            return
+    else:
+        if len(args) < 3:
+            await message.reply(
+                "💡 <b>အသုံးပြုနည်း:</b>\n"
+                "• Reply ထောက်၍: <code>/deduct coin 50</code>\n"
+                "• ID/@username ဖြင့်: <code>/deduct @username coin 50</code>\n"
+                "• Token နှုတ်ရန်: <code>/deduct @username token 1</code>",
+                parse_mode="HTML"
+            )
+            return
+        target_str = args[1].strip()
+        target_id = int(target_str) if target_str.isdigit() else await db.get_user_by_username(target_str)
+        target_name = f"<code>{target_id}</code>" if target_str.isdigit() else html.escape(target_str)
+        if not target_id:
+            await message.reply(f"❌ User <b>{html.escape(target_str)}</b> အား ရှာမတွေ့ပါ။", parse_mode="HTML")
+            return
+        item_type = "token" if "token" in " ".join(args[2:]).lower() else "coin"
+        amount = next((int(a) for a in args[2:] if a.isdigit()), 0)
+
+    if amount <= 0:
+        await message.reply("❌ နှုတ်ယူမည့် ပမာဏသည် 0 ထက်ကြီးသော ဂဏန်း ဖြစ်ရပါမည်။")
+        return
+
+    if item_type == "token":
+        new_tokens = await db.deduct_tokens(target_id, amount)
+        await message.reply(
+            f"✅ <b>{target_name}</b> ထံမှ Token <b>{amount} ခု</b> နှုတ်ယူပြီးပါပြီ!\n🎟️ လက်ကျန် Token: <b>{new_tokens} ခု</b>",
+            parse_mode="HTML"
+        )
+    else:
+        _, new_balance = await db.deduct_coins(target_id, amount, min_remaining=0)
+        await message.reply(
+            f"✅ <b>{target_name}</b> ထံမှ <b>{amount:,} Coins</b> နှုတ်ယူပြီးပါပြီ!\n🪙 လက်ကျန် Coins: <b>{new_balance:,}</b>",
+            parse_mode="HTML"
+        )
+
+@dp.message(Command("backup"))
+async def cmd_manual_backup(message: types.Message):
+    if int(message.from_user.id) != OWNER_ID:
+        return
+    if not os.path.exists(db.DB_NAME):
+        await message.reply("❌ Database ဖိုင် မရှိသေးပါ။")
+        return
+
+    now_str = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    temp_filename = f"backup_manual_{now_str}.db"
+    try:
+        await asyncio.to_thread(create_safe_backup_file, temp_filename)
+        file_size = os.path.getsize(temp_filename) if os.path.exists(temp_filename) else 0
+        if file_size == 0:
+            await message.reply("❌ Backup ဖိုင် 0 Bytes ဖြစ်နေပါသည် (Data မရှိသေးပါ)။")
+            return
+        with open(temp_filename, "rb") as f:
+            backup_file = BufferedInputFile(f.read(), filename=temp_filename)
+        await message.reply_document(
+            document=backup_file,
+            caption=f"📦 Safe Backup ({now_str})\n📊 Size: {file_size / 1024:.1f} KB"
+        )
+    except Exception as e:
+        await message.reply(f"❌ Backup Error: {e}")
+    finally:
+        if os.path.exists(temp_filename):
+            os.remove(temp_filename)
+
+def restore_sqlite_safely(temp_path: str):
+    src = sqlite3.connect(temp_path)
+    dst = sqlite3.connect(db.DB_NAME)
+    with dst:
+        src.backup(dst)
+    dst.close()
+    src.close()
+
+@dp.message(Command("restore"))
+async def cmd_restore(message: types.Message):
+    if int(message.from_user.id) != OWNER_ID:
+        return
+    if not message.reply_to_message or not message.reply_to_message.document:
+        return
+    doc = message.reply_to_message.document
+    if not doc.file_name.endswith(".db"):
+        return
+
+    status_msg = await message.reply("⏳ Database ဖိုင်ကို ပြန်လည် ထည့်သွင်းနေပါသည်...")
+    temp_restore_file = "temp_restore.db"
+    try:
+        file_info = await bot.get_file(doc.file_id)
+        await bot.download_file(file_info.file_path, destination=temp_restore_file)
+        await asyncio.to_thread(restore_sqlite_safely, temp_restore_file)
+        if os.path.exists(temp_restore_file):
+            os.remove(temp_restore_file)
+        await db.init_db()
+        await status_msg.edit_text("✅ <b>Database Restore အောင်မြင်ပါပြီ!</b>", parse_mode="HTML")
+    except Exception as e:
+        await status_msg.edit_text(f"❌ Restore Error: {e}")
 
 # ==========================================================
 # 💬 Chat Drop စနစ် (General Topic ID = 1)
