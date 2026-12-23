@@ -64,13 +64,38 @@
       background: #0f172a; padding: 12px; border-radius: 12px; margin-bottom: 8px;
       border: 1px solid rgba(255,255,255,0.08);
     }
-    .cards-row { display: flex; justify-content: center; gap: 8px; margin: 12px 0; }
+
+    /* 3D Flip Card Styles */
+    .cards-row { display: flex; justify-content: center; gap: 10px; margin: 14px 0; perspective: 700px; }
+    .flip-card {
+      width: 66px; height: 94px; position: relative; cursor: pointer;
+      transform-style: preserve-3d; transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .flip-card.flipped { transform: rotateY(180deg); }
+    .flip-face {
+      position: absolute; inset: 0; border-radius: 10px;
+      backface-visibility: hidden; -webkit-backface-visibility: hidden;
+      display: flex; flex-direction: column; justify-content: center; align-items: center;
+      box-shadow: 0 6px 14px rgba(0,0,0,0.45);
+    }
+    .flip-back {
+      background: linear-gradient(135deg, #1d4ed8, #0f172a);
+      border: 2px solid rgba(245, 158, 11, 0.75);
+      color: var(--accent); font-size: 28px;
+    }
+    .flip-front {
+      background: #fff; color: #111; transform: rotateY(180deg);
+      font-size: 22px; font-weight: 800;
+    }
+    .flip-front.red { color: #dc2626; }
+
     .playing-card {
       width: 58px; height: 82px; background: #fff; color: #111; border-radius: 8px;
       display: flex; flex-direction: column; justify-content: center; align-items: center;
       font-size: 20px; font-weight: 800; box-shadow: 0 4px 10px rgba(0,0,0,0.4);
     }
     .playing-card.red { color: #dc2626; }
+
     input, select {
       width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.15);
       background: #0f172a; color: #fff; font-size: 14px; margin-bottom: 10px;
@@ -85,9 +110,7 @@
       border: 1px solid rgba(255,255,255,0.1); cursor: pointer; font-size: 13px;
     }
     .gift-item.selected { border-color: var(--accent); background: rgba(245, 158, 11, 0.15); }
-    .copy-box {
-      display: flex; gap: 8px; align-items: center; margin-top: 8px;
-    }
+    .copy-box { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
     .copy-box input { margin: 0; font-size: 12px; }
     .copy-box button { width: auto; padding: 10px 14px; white-space: nowrap; }
   </style>
@@ -189,6 +212,12 @@
     let isSpinning = false;
     let selectedGift = "heart";
     let duelTimer = null;
+
+    // ဖဲချပ် လှန်ပြီး/မလှန်ရသေး မှတ်ထားရန်
+    let currentMatchId = null;
+    let flippedIndices = new Set();
+    let lastDuelSignature = "";
+    let finishedLoadedFor = null;
 
     async function api(path, method = "GET", body = null) {
       const opts = { method, headers: { "X-Telegram-Init-Data": initData } };
@@ -316,6 +345,32 @@
       }).join("") + `</div>`;
     }
 
+    function renderFlipCards(hand) {
+      if (!hand || !hand.length) return "";
+      return `<div class="cards-row">` + hand.map((c, idx) => {
+        const isRed = c[1] === "♥️" || c[1] === "♦️";
+        const isFlipped = flippedIndices.has(idx);
+        return `
+          <div class="flip-card ${isFlipped ? "flipped" : ""}" onclick="flipCard(${idx}, ${hand.length})">
+            <div class="flip-face flip-back">🂠</div>
+            <div class="flip-face flip-front ${isRed ? "red" : ""}">
+              <div>${c[0]}</div><div>${c[1]}</div>
+            </div>
+          </div>`;
+      }).join("") + `</div>`;
+    }
+
+    function flipCard(idx, total) {
+      if (flippedIndices.has(idx)) return;
+      flippedIndices.add(idx);
+      const cards = document.querySelectorAll("#duelArea .flip-card");
+      if (cards[idx]) cards[idx].classList.add("flipped");
+      if (flippedIndices.size >= total) {
+        lastDuelSignature = "";
+        pollDuel();
+      }
+    }
+
     async function pollDuel() {
       const data = await api("/api/duel/state");
       if (data.error) return;
@@ -324,6 +379,13 @@
       const rooms = data.waiting_rooms || [];
 
       if (!duel) {
+        currentMatchId = null;
+        flippedIndices.clear();
+        finishedLoadedFor = null;
+        const sig = "lobby_" + rooms.map(r => r.match_id).join(",");
+        if (sig === lastDuelSignature) return;
+        lastDuelSignature = sig;
+
         let html = `<button class="btn btn-primary" style="margin-bottom:14px;" onclick="createDuel()">➕ စားပွဲအသစ် ဖွင့်မည်</button>`;
         if (rooms.length === 0) {
           html += `<div style="text-align:center;color:var(--muted);font-size:13px;">လက်ရှိ စောင့်နေသော စားပွဲ မရှိသေးပါ</div>`;
@@ -340,28 +402,52 @@
         return;
       }
 
+      if (currentMatchId !== duel.match_id) {
+        currentMatchId = duel.match_id;
+        flippedIndices.clear();
+      }
+
       if (duel.status === "waiting") {
+        const sig = "wait_" + duel.match_id;
+        if (sig === lastDuelSignature) return;
+        lastDuelSignature = sig;
         area.innerHTML = `<div style="text-align:center;padding:16px 0;">
           <div style="font-size:15px;font-weight:700;">⏳ ပြိုင်ဘက် စောင့်နေပါသည်...</div>
           <div style="font-size:12px;color:var(--muted);margin-top:6px;">၆၀ စက္ကန့်အတွင်း မဝင်ရင် အလိုအလျောက် ပိတ်သွားပါမည်</div>
         </div>`;
       } else if (duel.status === "playing") {
+        const handLen = (duel.my_hand || []).length;
+        const allFlipped = handLen > 0 && flippedIndices.size >= handLen;
+        const sig = `play_${duel.match_id}_${handLen}_${allFlipped}_${duel.my_action}`;
+        if (sig === lastDuelSignature) return;
+        lastDuelSignature = sig;
+
         area.innerHTML = `
-          <div style="text-align:center;font-size:14px;margin-bottom:8px;">
+          <div style="text-align:center;font-size:14px;margin-bottom:6px;">
             <b>${duel.p1_name}</b> vs <b>${duel.p2_name}</b>
           </div>
-          ${renderCards(duel.my_hand)}
-          <div style="text-align:center;font-weight:700;color:var(--accent);margin-bottom:12px;">${duel.my_title}</div>
-          ${duel.my_action
-            ? `<div style="text-align:center;color:var(--muted);">⏳ ပြိုင်ဘက်ကို စောင့်နေပါသည်...</div>`
-            : `<div style="display:flex;gap:10px;">
-                <button class="btn btn-blue" onclick="duelAction('hit')">ဖဲဆွဲမည် (Hit)</button>
-                <button class="btn btn-green" ${duel.can_stand ? "" : "disabled"} onclick="duelAction('stand')">ရပ်မည် (Stand)</button>
-              </div>`
+          ${renderFlipCards(duel.my_hand)}
+          ${allFlipped
+            ? `<div style="text-align:center;font-weight:700;color:var(--accent);margin-bottom:12px;">${duel.my_title}</div>
+               ${duel.my_action
+                  ? `<div style="text-align:center;color:var(--muted);">⏳ ပြိုင်ဘက်ကို စောင့်နေပါသည်...</div>`
+                  : `<div style="display:flex;gap:10px;">
+                      <button class="btn btn-blue" onclick="duelAction('hit')">ဖဲဆွဲမည် (Hit)</button>
+                      <button class="btn btn-green" ${duel.can_stand ? "" : "disabled"} onclick="duelAction('stand')">ရပ်မည် (Stand)</button>
+                    </div>`}`
+            : `<div style="text-align:center;font-size:13px;color:var(--accent);margin-top:6px;">
+                 👆 ဖဲချပ်ကို တစ်ရွက်ချင်း နှိပ်ပြီး လှန်ကြည့်ပါ (${flippedIndices.size}/${handLen})
+               </div>`
           }
         `;
       } else if (duel.status === "finished") {
-        loadMe();
+        const sig = "fin_" + duel.match_id;
+        if (finishedLoadedFor !== duel.match_id) {
+          finishedLoadedFor = duel.match_id;
+          loadMe();
+        }
+        if (sig === lastDuelSignature) return;
+        lastDuelSignature = sig;
         area.innerHTML = `
           <div style="text-align:center;font-size:15px;font-weight:700;margin-bottom:6px;">
             👑 အနိုင်ရသူ: ${duel.winner_key === "p1" ? duel.p1_name : duel.p2_name} (+${duel.win_amt} Coins)
@@ -370,25 +456,37 @@
           ${renderCards(duel.p1_hand)}
           <div style="text-align:center;font-size:13px;margin-top:8px;"><b>${duel.p2_name}</b> — ${duel.p2_title}</div>
           ${renderCards(duel.p2_hand)}
+          <button class="btn btn-primary" style="margin-top:12px;" onclick="dismissDuel()">🔄 နောက်တစ်ပွဲ ဆော့မည်</button>
         `;
       }
+    }
+
+    async function dismissDuel() {
+      await api("/api/duel/dismiss", "POST");
+      currentMatchId = null;
+      flippedIndices.clear();
+      lastDuelSignature = "";
+      pollDuel();
     }
 
     async function createDuel() {
       const res = await api("/api/duel/create", "POST");
       document.getElementById("duelMsg").innerText = res.ok ? "" : "❌ " + res.error;
+      lastDuelSignature = "";
       pollDuel();
     }
 
     async function joinDuel(matchId) {
       const res = await api("/api/duel/join", "POST", { match_id: matchId });
       document.getElementById("duelMsg").innerText = res.ok ? "" : "❌ " + res.error;
+      lastDuelSignature = "";
       pollDuel();
     }
 
     async function duelAction(action) {
       const res = await api("/api/duel/action", "POST", { action });
       document.getElementById("duelMsg").innerText = res.ok ? "" : "❌ " + res.error;
+      lastDuelSignature = "";
       pollDuel();
     }
 
@@ -439,7 +537,7 @@
       btn.classList.add("active");
 
       if (duelTimer) { clearInterval(duelTimer); duelTimer = null; }
-      if (name === "duel") { pollDuel(); duelTimer = setInterval(pollDuel, 1500); }
+      if (name === "duel") { lastDuelSignature = ""; pollDuel(); duelTimer = setInterval(pollDuel, 1500); }
       if (name === "top") loadTop();
       if (name === "spin" || name === "shop") loadMe();
     }
